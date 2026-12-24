@@ -2,7 +2,7 @@
 
 Backend e-wallet dengan double-entry ledger (Go, Fiber, PostgreSQL, Redis, Redpanda).
 
-> **Status:** usecase Transfer, repository PostgreSQL, dan concurrency test sudah ada. Endpoint HTTP, TopUp, Payment, idempotency Redis, dan outbox relay belum. Test: `go test -tags=integration -v ./tests/` (butuh Postgres).
+> **Status:** `POST /transfer` dengan idempotency Redis sudah ada. TopUp, Payment, autentikasi asli, dan outbox relay belum.
 
 ## Struktur
 
@@ -98,3 +98,7 @@ Pengiriman bersifat *at-least-once*, jadi consumer harus dedup berdasarkan ID tr
 
 Compose ini untuk development. Di produksi: pakai role DB non-owner tanpa hak ubah jurnal,
 secret manager, TLS, dan migration tool berversi (mis. `golang-migrate`).
+
+## Mencoba POST /transfer
+
+Set `ENABLE_DEV_AUTH=true` di `.env` (hanya untuk lokal, header `X-User-ID` dipercaya tanpa verifikasi), jalankan `docker compose up -d --build`, lalu isi data contoh dari `scripts/dev_seed.sql`.

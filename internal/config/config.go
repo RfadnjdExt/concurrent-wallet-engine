@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -14,6 +15,8 @@ type Config struct {
 	RedisAddr    string
 	KafkaBrokers []string
 	KafkaTopic   string
+	DevAuth      bool
+	IdemTTL      time.Duration
 }
 
 func Load() (Config, error) {
@@ -21,7 +24,13 @@ func Load() (Config, error) {
 	if err != nil || maxConns < 1 {
 		return Config{}, errors.New("DB_MAX_CONNS must be a positive integer")
 	}
+	ttl, err := time.ParseDuration(env("IDEMPOTENCY_TTL", "24h"))
+	if err != nil || ttl < time.Minute {
+		return Config{}, errors.New("IDEMPOTENCY_TTL must be a duration of at least 1m")
+	}
 	c := Config{
+		DevAuth:      os.Getenv("ENABLE_DEV_AUTH") == "true",
+		IdemTTL:      ttl,
 		Port:         env("APP_PORT", "8080"),
 		DatabaseURL:  os.Getenv("DATABASE_URL"),
 		DBMaxConns:   int32(maxConns),

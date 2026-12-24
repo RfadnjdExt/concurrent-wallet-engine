@@ -9,9 +9,12 @@ import (
 
 	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/config"
 	httpdelivery "github.com/RfadnjdExt/concurrent-wallet-engine/internal/delivery/http"
+	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/delivery/http/handler"
+	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/delivery/http/middleware"
 	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/repository/kafka"
 	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/repository/postgres"
 	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/repository/redis"
+	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/usecase"
 )
 
 func main() {
@@ -44,6 +47,14 @@ func run() error {
 		"postgres": db.Ping,
 		"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 	})
+
+	if cfg.DevAuth {
+		log.Print("WARNING: ENABLE_DEV_AUTH trusts the X-User-ID header, local development only")
+		app.Post("/transfer",
+			middleware.DevAuth,
+			middleware.Idempotency(redis.NewIdempotencyStore(rdb), cfg.IdemTTL),
+			handler.Transfer(usecase.NewTransferService(postgres.NewTxManager(db))))
+	}
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- app.Listen(":" + cfg.Port) }()
