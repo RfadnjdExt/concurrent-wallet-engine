@@ -29,7 +29,7 @@ test:
 
 test-race:
 	@ls tests/*_test.go >/dev/null 2>&1 || { echo "Stress test belum dibuat (tahap berikutnya)"; exit 1; }
-	go test -race -count=1 -v ./tests/...
+	go test -tags=integration -race -count=1 -v ./tests/...
 
 psql:
 	docker compose exec postgres sh -c 'psql -U $$POSTGRES_USER -d $$POSTGRES_DB'

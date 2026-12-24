@@ -23,11 +23,28 @@ const (
 	Reversal TransactionType = "REVERSAL"
 )
 
-var ErrInsufficientFunds = errors.New("insufficient funds")
+var (
+	ErrInsufficientFunds   = errors.New("insufficient funds")
+	ErrInvalidRequest      = errors.New("invalid request")
+	ErrWalletNotFound      = errors.New("wallet not found")
+	ErrForbidden           = errors.New("source wallet does not belong to user")
+	ErrCurrencyMismatch    = errors.New("currency mismatch")
+	ErrIdempotencyConflict = errors.New("idempotency key reused with a different request")
+	ErrBusy                = errors.New("ledger busy, retry with the same idempotency key")
+)
+
+type AccountType string
+
+const (
+	UserAccount     AccountType = "USER"
+	MerchantAccount AccountType = "MERCHANT"
+	SystemAccount   AccountType = "SYSTEM"
+)
 
 type Wallet struct {
 	ID            uuid.UUID
 	UserID        *uuid.UUID
+	AccountType   AccountType
 	NormalBalance Direction
 	Currency      string
 	Balance       decimal.Decimal

@@ -2,9 +2,7 @@
 
 Backend e-wallet dengan double-entry ledger (Go, Fiber, PostgreSQL, Redis, Redpanda).
 
-> **Status: tahap inisiasi.** Sudah ada: struktur, infrastruktur, skema database, tipe domain,
-> `/healthz` dan `/readyz`. Alur TopUp/Transfer/Payment, idempotency middleware,
-> outbox relay, dan stress test di bawah ini adalah **rancangan**, belum diimplementasikan.
+> **Status:** usecase Transfer, repository PostgreSQL, dan concurrency test sudah ada. Endpoint HTTP, TopUp, Payment, idempotency Redis, dan outbox relay belum. Test: `go test -tags=integration -v ./tests/` (butuh Postgres).
 
 ## Struktur
 
