@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"log"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/config"
+	httpdelivery "github.com/RfadnjdExt/concurrent-wallet-engine/internal/delivery/http"
+	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/repository/kafka"
+	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/repository/postgres"
+	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/repository/redis"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	db, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	rdb := redis.NewClient(cfg.RedisAddr)
+	defer rdb.Close()
+
+	writer := kafka.NewWriter(cfg.KafkaBrokers, cfg.KafkaTopic)
+	defer writer.Close()
+
+	app := httpdelivery.NewRouter(map[string]httpdelivery.Check{
+		"postgres": db.Ping,
+		"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+	})
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- app.Listen(":" + cfg.Port) }()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		return app.ShutdownWithTimeout(10 * time.Second)
+	}
+}
