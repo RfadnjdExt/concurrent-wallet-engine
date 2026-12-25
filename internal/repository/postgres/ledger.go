@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/shopspring/decimal"
 
 	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/domain"
 	"github.com/RfadnjdExt/concurrent-wallet-engine/internal/usecase"
@@ -36,7 +35,7 @@ func mapError(err error) error {
 		return err
 	}
 	switch {
-	case pgErr.Code == "40P01" || pgErr.Code == "55P03":
+	case pgErr.Code == "40P01" || pgErr.Code == "55P03" || pgErr.Code == "57014":
 		return fmt.Errorf("%w: %w", domain.ErrBusy, err)
 	case pgErr.Code == "23505" && pgErr.ConstraintName == "transactions_initiator_user_id_idempotency_key_key":
 		return fmt.Errorf("%w: %w", domain.ErrIdempotencyConflict, err)
@@ -87,35 +86,23 @@ func (l ledgerTx) FindByIdempotencyKey(ctx context.Context, userID uuid.UUID, ke
 	return &t, nil
 }
 
-func (l ledgerTx) InsertTransaction(ctx context.Context, t *domain.Transaction) error {
-	return l.tx.QueryRow(ctx, `
+func (l ledgerTx) Record(ctx context.Context, journal usecase.Journal) error {
+	t := journal.Transaction
+	batch := &pgx.Batch{}
+	batch.Queue(`
         INSERT INTO transactions (id, initiator_user_id, idempotency_key, request_hash, type, amount, currency)
         VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING created_at`,
 		t.ID, t.InitiatorUserID, t.IdempotencyKey, t.RequestHash, t.Type, t.Amount, t.Currency).
-		Scan(&t.CreatedAt)
-}
-
-func (l ledgerTx) InsertEntries(ctx context.Context, entries ...domain.LedgerEntry) error {
-	for _, e := range entries {
-		_, err := l.tx.Exec(ctx, `
+		QueryRow(func(row pgx.Row) error { return row.Scan(&t.CreatedAt) })
+	for _, e := range journal.Entries {
+		batch.Queue(`
             INSERT INTO ledger_entries (transaction_id, wallet_id, currency, direction, amount, balance_after)
             SELECT $1, id, currency, $3, $4, $5 FROM wallets WHERE id = $2`,
 			e.TransactionID, e.WalletID, e.Direction, e.Amount, e.BalanceAfter)
-		if err != nil {
-			return err
-		}
+		batch.Queue(`UPDATE wallets SET balance = $2, updated_at = now() WHERE id = $1`, e.WalletID, e.BalanceAfter)
 	}
-	return nil
-}
-
-func (l ledgerTx) UpdateBalance(ctx context.Context, walletID uuid.UUID, balance decimal.Decimal) error {
-	_, err := l.tx.Exec(ctx, `UPDATE wallets SET balance = $2, updated_at = now() WHERE id = $1`, walletID, balance)
-	return err
-}
-
-func (l ledgerTx) InsertOutbox(ctx context.Context, transactionID uuid.UUID, eventType string, payload []byte) error {
-	_, err := l.tx.Exec(ctx, `INSERT INTO outbox_events (transaction_id, event_type, payload) VALUES ($1, $2, $3)`,
-		transactionID, eventType, string(payload))
-	return err
+	batch.Queue(`INSERT INTO outbox_events (transaction_id, event_type, payload) VALUES ($1, $2, $3)`,
+		t.ID, journal.EventType, string(journal.Payload))
+	return l.tx.SendBatch(ctx, batch).Close()
 }

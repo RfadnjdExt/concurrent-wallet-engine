@@ -2,7 +2,7 @@
 
 Backend e-wallet dengan double-entry ledger (Go, Fiber, PostgreSQL, Redis, Redpanda).
 
-> **Status:** `POST /transfer` dengan idempotency Redis sudah ada. TopUp, Payment, autentikasi asli, dan outbox relay belum.
+> **Status:** `POST /transfer`, `/topup`, `/payment` dengan idempotency Redis sudah ada. Autentikasi asli dan outbox relay belum.
 
 ## Struktur
 
@@ -102,3 +102,7 @@ secret manager, TLS, dan migration tool berversi (mis. `golang-migrate`).
 ## Mencoba POST /transfer
 
 Set `ENABLE_DEV_AUTH=true` di `.env` (hanya untuk lokal, header `X-User-ID` dipercaya tanpa verifikasi), jalankan `docker compose up -d --build`, lalu isi data contoh dari `scripts/dev_seed.sql`.
+
+## Batasan TopUp
+
+`POST /topup` belum memverifikasi pembayaran. Di produksi, Top-Up hanya boleh dipicu callback payment gateway atau bank yang tanda tangannya diverifikasi, bukan oleh user.

@@ -50,10 +50,11 @@ func run() error {
 
 	if cfg.DevAuth {
 		log.Print("WARNING: ENABLE_DEV_AUTH trusts the X-User-ID header, local development only")
-		app.Post("/transfer",
-			middleware.DevAuth,
-			middleware.Idempotency(redis.NewIdempotencyStore(rdb), cfg.IdemTTL),
-			handler.Transfer(usecase.NewTransferService(postgres.NewTxManager(db))))
+		ledger := usecase.NewLedgerService(postgres.NewTxManager(db))
+		idempotent := middleware.Idempotency(redis.NewIdempotencyStore(rdb), cfg.IdemTTL)
+		app.Post("/transfer", middleware.DevAuth, idempotent, handler.Transfer(ledger))
+		app.Post("/topup", middleware.DevAuth, idempotent, handler.TopUp(ledger))
+		app.Post("/payment", middleware.DevAuth, idempotent, handler.Payment(ledger))
 	}
 
 	errCh := make(chan error, 1)

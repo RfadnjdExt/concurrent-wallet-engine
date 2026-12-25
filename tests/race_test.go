@@ -29,7 +29,7 @@ type account struct {
 	user, wallet uuid.UUID
 }
 
-func setup(t *testing.T) (*pgxpool.Pool, *usecase.TransferService) {
+func setup(t *testing.T) (*pgxpool.Pool, *usecase.LedgerService) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -66,7 +66,7 @@ func setup(t *testing.T) (*pgxpool.Pool, *usecase.TransferService) {
 	}
 	must(t, pool, string(migration))
 
-	return pool, usecase.NewTransferService(postgres.NewTxManager(pool))
+	return pool, usecase.NewLedgerService(retryBusy{postgres.NewTxManager(pool)})
 }
 
 func must(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {

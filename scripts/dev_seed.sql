@@ -1,11 +1,13 @@
 BEGIN;
 INSERT INTO users (id, email, full_name) VALUES
   ('aaaaaaaa-0000-0000-0000-000000000000', 'alice@dev.local', 'Alice'),
-  ('bbbbbbbb-0000-0000-0000-000000000000', 'bob@dev.local', 'Bob')
+  ('bbbbbbbb-0000-0000-0000-000000000000', 'bob@dev.local', 'Bob'),
+  ('dddddddd-0000-0000-0000-000000000000', 'kopi@dev.local', 'Toko Kopi')
 ON CONFLICT DO NOTHING;
 INSERT INTO wallets (id, user_id, account_type, normal_balance) VALUES
   ('aaaaaaaa-1111-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000000', 'USER', 'CREDIT'),
-  ('bbbbbbbb-1111-0000-0000-000000000000', 'bbbbbbbb-0000-0000-0000-000000000000', 'USER', 'CREDIT')
+  ('bbbbbbbb-1111-0000-0000-000000000000', 'bbbbbbbb-0000-0000-0000-000000000000', 'USER', 'CREDIT'),
+  ('dddddddd-1111-0000-0000-000000000000', 'dddddddd-0000-0000-0000-000000000000', 'MERCHANT', 'CREDIT')
 ON CONFLICT DO NOTHING;
 DO $$
 DECLARE
