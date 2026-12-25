@@ -2,109 +2,148 @@
 
 [![CI](https://github.com/RfadnjdExt/concurrent-wallet-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/RfadnjdExt/concurrent-wallet-engine/actions/workflows/ci.yml)
 
-Backend e-wallet dengan double-entry ledger (Go, Fiber, PostgreSQL, Redis, Redpanda).
+Backend e-wallet dengan **double-entry ledger** yang tetap akurat saat ratusan request datang bersamaan: tanpa saldo minus, tanpa transaksi ganda.
 
-> **Status:** Transfer, TopUp, Payment, idempotency Redis, dan outbox relay sudah ada. Autentikasi asli belum.
+**Stack:** Go, Fiber, PostgreSQL, Redis, Redpanda (Kafka API), Docker Compose.
 
-## Struktur
+> Proyek portofolio. **Belum ada autentikasi**, jadi jangan di-deploy ke server publik.
+
+## Yang diselesaikan
+
+| Masalah | Solusi |
+|---|---|
+| Dua request memotong saldo yang sama | `SELECT ... FOR UPDATE` |
+| A ke B dan B ke A saling menunggu | Lock selalu berurutan berdasarkan ID wallet |
+| Client mengulang request karena jaringan | `X-Idempotency-Key` di Redis, plus `UNIQUE` di PostgreSQL |
+| Uang tercipta atau hilang | Jurnal debit/kredit, zero-sum diperiksa saat `COMMIT` |
+| Event hilang saat broker mati | Transactional outbox |
+
+## Arsitektur
+
+```mermaid
+flowchart LR
+    C[Client] --> H[HTTP + idempotency]
+    H <--> R[(Redis)]
+    H --> U[Usecase ledger]
+    U --> P[(PostgreSQL)]
+    P --> O[Outbox relay]
+    O --> K[(Redpanda)]
+```
 
 ```
-cmd/api/                  entry point & dependency wiring
-internal/domain/          entitas dan aturan uang (tanpa DB/HTTP)
-internal/usecase/         alur bisnis
-internal/repository/      adapter postgres, redis, kafka
-internal/delivery/http/   router, handler, middleware
-internal/config/          konfigurasi dari environment
-migrations/               skema SQL
-tests/                    integration & concurrency test
+cmd/api/              wiring aplikasi
+internal/domain/      entitas dan aturan uang
+internal/usecase/     posting ledger dan outbox relay
+internal/repository/  adapter PostgreSQL, Redis, Kafka
+internal/delivery/    HTTP handler dan middleware
+migrations/           skema dan constraint
+tests/                integration dan concurrency test
 ```
 
 ## Menjalankan
 
-Butuh Docker + Compose v2 dan `make` (Go 1.26 hanya untuk menjalankan di host).
+Butuh Docker dengan Compose v2.
+
+1. Salin `.env.example` menjadi `.env`.
+2. Ubah `ENABLE_DEV_AUTH=true`. Tanpa ini endpoint transaksi tidak didaftarkan.
+3. Jika port 8080 terpakai, ubah `APP_HOST_PORT`.
+4. Jalankan:
 
 ```bash
-make up                              # membuat .env bila belum ada, lalu build & start
-curl localhost:8080/readyz
-make psql
-make logs
-make down                            # data tetap ada
-make reset                           # hapus data
+docker compose up -d --build
+docker compose exec -T postgres psql -U ledger -d ledger < scripts/dev_seed.sql
 ```
 
-`make infra && make run` menjalankan dependensi di Docker dan app di host.
+Di PowerShell, perintah seed menjadi:
 
-Migrasi hanya dijalankan otomatis saat volume Postgres masih kosong. Setelah mengubah
-`001_init_ledger.sql` di development, jalankan `make reset && make up`.
-
-## Double-entry bookkeeping
-
-Setiap transaksi menulis tepat satu DEBIT dan satu CREDIT dengan nominal sama.
-
-| Operasi  | DEBIT                     | CREDIT               |
-|----------|---------------------------|----------------------|
-| Top-Up   | Kas settlement (naik)     | Wallet user (naik)   |
-| Transfer | Wallet pengirim (turun)   | Wallet penerima (naik) |
-| Payment  | Wallet user (turun)       | Wallet merchant (naik) |
-
-Wallet user adalah *kewajiban* platform (normal CREDIT), sedangkan kas settlement adalah *aset*
-(normal DEBIT). Karena itu Top-Up menaikkan keduanya dan `CHECK (balance >= 0)` berlaku untuk semua akun.
-
-Nominal memakai `DECIMAL(19,4)` dan `shopspring/decimal`, dikirim di JSON sebagai **string**.
-
-Pengaman di database: zero-sum diperiksa saat `COMMIT`, jurnal append-only, mata uang harus cocok,
-dan view `wallet_reconciliation` membandingkan saldo dengan jurnal.
-
-## Race condition & deadlock
-
-Urutan wajib dalam satu transaksi DB (`READ COMMITTED`):
-
-```sql
-BEGIN;
--- 1. Kunci KEDUA wallet lebih dulu, urutannya konsisten
-SELECT id, balance FROM wallets WHERE id IN ($1, $2) ORDER BY id ASC FOR UPDATE;
--- 2. Di Go: cek saldo cukup dari nilai yang baru dikunci
--- 3. INSERT transactions
--- 4. INSERT ledger_entries (2 baris)
--- 5. UPDATE wallets.balance
--- 6. INSERT outbox_events
-COMMIT;
+```powershell
+Get-Content scripts\dev_seed.sql -Raw | docker compose exec -T postgres psql -U ledger -d ledger
 ```
 
-- **Race condition:** request kedua menunggu lock, lalu membaca saldo terbaru.
-- **Deadlock:** A→B dan B→A sama-sama mengunci ID terkecil dulu. Berlaku juga untuk Top-Up dan Payment.
-- **Lock sebelum INSERT:** foreign key pada `ledger_entries` ikut mengunci baris wallet; bila INSERT
-  dilakukan lebih dulu, urutan lock bisa rusak.
-- **Batas tunggu:** `lock_timeout` 3 detik. Error `40P01`/`55P03` boleh di-retry terbatas.
-- **Hot account:** semua Top-Up mengantre pada satu baris kas settlement (demikian juga merchant besar).
-  Cukup untuk MVP; solusi lanjutannya adalah sharding akun.
+## API
 
-## Idempotency (rancangan)
+Semua endpoint butuh header `X-User-ID` (pengganti autentikasi, khusus lokal) dan `X-Idempotency-Key` (8-128 karakter). Nominal dikirim sebagai **string**.
 
-1. Header `X-Idempotency-Key` wajib pada `POST /transfer`, `/topup`, `/payment`.
-2. `SET idem:{user_id}:{key} {PROCESSING, request_hash} NX EX <ttl>`.
-3. Key sudah ada: hash beda → `422`; masih diproses → `409`; selesai → kirim ulang respons tersimpan.
-4. `UNIQUE (initiator_user_id, idempotency_key)` di Postgres tetap mencegah potong saldo ganda
-   bila Redis hilang atau app crash setelah `COMMIT`.
+| Endpoint | Body |
+|---|---|
+| `POST /topup` | `wallet_id`, `amount` |
+| `POST /transfer` | `source_wallet_id`, `destination_wallet_id`, `amount` |
+| `POST /payment` | `source_wallet_id`, `merchant_wallet_id`, `amount` |
 
-`user_id` harus berasal dari autentikasi, bukan dari body request. Autentikasi belum ada dalam MVP ini
-dan wajib ditambahkan sebelum layanan diekspos.
+```bash
+curl -i http://localhost:8080/transfer \
+  -H "X-User-ID: aaaaaaaa-0000-0000-0000-000000000000" \
+  -H "X-Idempotency-Key: demo-transfer-001" \
+  -d '{"source_wallet_id":"aaaaaaaa-1111-0000-0000-000000000000","destination_wallet_id":"bbbbbbbb-1111-0000-0000-000000000000","amount":"25000"}'
+```
 
-## Event
+Kirim dua kali: respons kedua sama dan berheader `Idempotent-Replayed: true`.
 
-Publish langsung ke Kafka setelah `COMMIT` bisa kehilangan event jika app mati di antaranya.
-Karena itu event ditulis ke `outbox_events`, lalu relay mengirimnya ke `ledger.transactions.v1`.
-Pengiriman bersifat *at-least-once*, jadi consumer harus dedup berdasarkan ID transaksi.
+| Status | Arti |
+|---|---|
+| 201 | Berhasil |
+| 400, 401 | Request atau identitas tidak valid |
+| 403, 404 | Wallet bukan milik user, atau tidak ada |
+| 409 | Key yang sama masih diproses |
+| 422 | Saldo kurang, mata uang beda, atau key dipakai untuk request lain |
+| 503 | Sedang sibuk, ulangi dengan key yang sama |
 
-## Catatan produksi
+## Desain
 
-Compose ini untuk development. Di produksi: pakai role DB non-owner tanpa hak ubah jurnal,
-secret manager, TLS, dan migration tool berversi (mis. `golang-migrate`).
+### Double-entry
 
-## Mencoba POST /transfer
+| Operasi | DEBIT | CREDIT |
+|---|---|---|
+| Top-Up | Kas settlement (naik) | Wallet user (naik) |
+| Transfer | Pengirim (turun) | Penerima (naik) |
+| Payment | Wallet user (turun) | Merchant (naik) |
 
-Set `ENABLE_DEV_AUTH=true` di `.env` (hanya untuk lokal, header `X-User-ID` dipercaya tanpa verifikasi), jalankan `docker compose up -d --build`, lalu isi data contoh dari `scripts/dev_seed.sql`.
+Wallet user adalah kewajiban platform (normal CREDIT), kas settlement adalah aset (normal DEBIT). Karena itu `CHECK (balance >= 0)` berlaku untuk semua akun. Uang memakai `DECIMAL(19,4)` dan `shopspring/decimal`, bukan `float64`. Jurnal bersifat append-only.
 
-## Batasan TopUp
+### Alur posting
 
-`POST /topup` belum memverifikasi pembayaran. Di produksi, Top-Up hanya boleh dipicu callback payment gateway atau bank yang tanda tangannya diverifikasi, bukan oleh user.
+```mermaid
+sequenceDiagram
+    participant S as Service
+    participant DB as PostgreSQL
+    S->>DB: BEGIN
+    S->>DB: SELECT wallets ORDER BY id FOR UPDATE
+    S->>DB: cari idempotency key
+    S->>S: validasi pemilik dan saldo
+    S->>DB: batch transaksi, 2 jurnal, saldo, outbox
+    S->>DB: COMMIT
+```
+
+`CHECK (balance >= 0)` saja tidak cukup. Saat `FOR UPDATE` dihapus sebagai percobaan, 100 dari 100 transfer berhasil dari saldo yang hanya cukup untuk 50, karena tiap request menimpa saldo dari data usang.
+
+### Event
+
+Event ditulis ke `outbox_events` dalam transaksi yang sama, lalu relay mengirimnya ke topik `ledger.transactions.v1`. Pengiriman bersifat **at-least-once**: consumer harus membuang duplikat berdasarkan `transaction_id`.
+
+## Test
+
+```bash
+docker compose up -d postgres redis
+go test -tags=integration -count=1 -v ./...
+```
+
+Test memakai schema sementara dan mencakup:
+
+- 100 transfer dan payment bersamaan dari saldo terbatas.
+- Transfer berlawanan arah dan operasi campuran (deadlock).
+- 100 request dengan idempotency key yang sama.
+- Top-Up bersamaan yang mengantre di akun kas.
+- Broker mati dan beberapa relay berjalan bersamaan.
+
+## Pelajaran: lock dan latensi
+
+Test operasi campuran sempat gagal dengan `statement_timeout`, padahal bukan deadlock. Lock ditahan selama banyak bolak-balik ke database sehingga antrean pada satu wallet terlalu lama. Solusinya: seluruh penulisan dikirim dalam satu batch, dan timeout dipetakan ke `503`.
+
+## Batasan
+
+- Belum ada autentikasi, dan belum ada endpoint untuk membuat user atau wallet.
+- `POST /topup` tidak memverifikasi pembayaran. Di produksi harus dipicu callback payment gateway yang terverifikasi.
+- Satu wallet yang sangat ramai (termasuk kas settlement) membatasi throughput karena transaksinya antre.
+- Urutan event per wallet tidak dijamin, karena key Kafka adalah ID transaksi.
+- Reversal baru tersedia di skema, belum di API.
+- Migrasi hanya berjalan saat volume database masih kosong.
