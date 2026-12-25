@@ -2,7 +2,7 @@
 
 Backend e-wallet dengan double-entry ledger (Go, Fiber, PostgreSQL, Redis, Redpanda).
 
-> **Status:** `POST /transfer`, `/topup`, `/payment` dengan idempotency Redis sudah ada. Autentikasi asli dan outbox relay belum.
+> **Status:** Transfer, TopUp, Payment, idempotency Redis, dan outbox relay sudah ada. Autentikasi asli belum.
 
 ## Struktur
 
@@ -88,7 +88,7 @@ COMMIT;
 `user_id` harus berasal dari autentikasi, bukan dari body request. Autentikasi belum ada dalam MVP ini
 dan wajib ditambahkan sebelum layanan diekspos.
 
-## Event (rancangan)
+## Event
 
 Publish langsung ke Kafka setelah `COMMIT` bisa kehilangan event jika app mati di antaranya.
 Karena itu event ditulis ke `outbox_events`, lalu relay mengirimnya ke `ledger.transactions.v1`.

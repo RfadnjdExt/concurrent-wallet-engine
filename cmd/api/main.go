@@ -40,8 +40,18 @@ func run() error {
 	rdb := redis.NewClient(cfg.RedisAddr)
 	defer rdb.Close()
 
-	writer := kafka.NewWriter(cfg.KafkaBrokers, cfg.KafkaTopic)
-	defer writer.Close()
+	publisher := kafka.NewPublisher(cfg.KafkaBrokers, cfg.KafkaTopic)
+	defer publisher.Close()
+
+	relayDone := make(chan struct{})
+	go func() {
+		defer close(relayDone)
+		usecase.NewOutboxRelay(postgres.NewOutbox(db), publisher).Run(ctx)
+	}()
+	defer func() {
+		stop()
+		<-relayDone
+	}()
 
 	app := httpdelivery.NewRouter(map[string]httpdelivery.Check{
 		"postgres": db.Ping,
