@@ -1,5 +1,7 @@
 # concurrent-wallet-engine
 
+[![CI](https://github.com/RfadnjdExt/concurrent-wallet-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/RfadnjdExt/concurrent-wallet-engine/actions/workflows/ci.yml)
+
 Backend e-wallet dengan double-entry ledger (Go, Fiber, PostgreSQL, Redis, Redpanda).
 
 > **Status:** Transfer, TopUp, Payment, idempotency Redis, dan outbox relay sudah ada. Autentikasi asli belum.
